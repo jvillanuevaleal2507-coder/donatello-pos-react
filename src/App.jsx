@@ -25,6 +25,38 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 const initialProducts = [];
 
+const LAYAWAY_TERMS = [
+  "Vigencia: 15 días naturales, conforme a la fecha límite del comprobante.",
+  "El apartado es un compromiso de compra; reservamos exclusivamente la mercancía seleccionada.",
+  "No se permiten cambios ni sustituciones de mercancía apartada por decisión del cliente. Los abonos corresponden al producto original.",
+  "Al vencer el plazo, Ventas Donatello podrá liberar la mercancía para su venta; el vencimiento no cancela automáticamente el apartado ni autoriza elegir otro producto.",
+  "Solo cuando la mercancía original haya sido liberada y efectivamente vendida a otro cliente podrán aplicarse los abonos como saldo a favor en otra compra.",
+  "El dinero abonado no se pierde. Las solicitudes de devolución se atenderán conforme a las condiciones acordadas y la legislación aplicable.",
+  "No se entrega mercancía sin liquidar su precio total. Las prórrogas deberán acordarse antes del vencimiento.",
+  "Una vez liquidado el apartado, aplica nuestra política de venta final."
+];
+const FINAL_SALE_TERMS = "Todas las ventas son finales. No se aceptan cambios ni devoluciones por arrepentimiento, cambio de opinión o elección incorrecta del cliente. Verifique características, dimensiones, color y condiciones antes de comprar.";
+const LEGAL_TERMS = "Se respetarán las garantías y los derechos reconocidos por la Ley Federal de Protección al Consumidor.";
+function CommercialTerms({ layaway = false, signature = false, currentPolicy = false }) {
+  return (
+    <div style={{ borderTop: "1px dashed #aaa", marginTop: 10, paddingTop: 8, color: "#333", fontSize: "0.76rem", lineHeight: 1.4, overflowWrap: "anywhere", textAlign: "left" }}>
+      {currentPolicy && <p style={{ fontWeight: 700 }}>Política vigente para nuevas operaciones desde el 05/12/2026. No modifica condiciones anteriores.</p>}
+      {layaway && <>
+        <p style={{ fontWeight: 900, textAlign: "center", fontSize: "0.88rem" }}>NO HAY CAMBIOS DE MERCANCÍA APARTADA</p>
+        <p style={{ fontWeight: 800 }}>El vencimiento de los 15 días no autoriza el cambio de producto.</p>
+        <p style={{ fontWeight: 800 }}>Términos y condiciones de apartado</p>
+        {LAYAWAY_TERMS.map((term, index) => <p key={index} style={{ margin: "4px 0" }}>{index + 1}. {term}</p>)}
+      </>}
+      <p style={{ fontWeight: 900, textAlign: "center", fontSize: "0.88rem" }}>VENTA FINAL · NO HAY CAMBIOS NI DEVOLUCIONES POR ELECCIÓN DEL CLIENTE</p>
+      <p>{FINAL_SALE_TERMS}</p>
+      <p>{LEGAL_TERMS}</p>
+      {signature && <p style={{ marginTop: 18 }}>Nombre y firma del cliente: ____________________</p>}
+    </div>
+  );
+}
+
+
+
 function money(value) {
   return new Intl.NumberFormat("es-MX", {
     style: "currency",
@@ -542,14 +574,7 @@ function VentasDonatelloPOSApp() {
       console.error("Error cargando apartados:", error);
       setLayaways([]);
     } else {
-      const activeLayaways = (data || []).filter(
-        (item) => String(item.status || "").trim().toLowerCase() === "active"
-      );
-
-      console.log("Apartados recibidos:", data);
-      console.log("Apartados activos:", activeLayaways);
-
-      setLayaways(activeLayaways);
+      setLayaways(data || []);
     }
   }
 
@@ -832,6 +857,10 @@ function VentasDonatelloPOSApp() {
         setScanStatus("Stock insuficiente: " + item.name); return;
       }
     }
+    const terms = saleMode === "layaway"
+      ? LAYAWAY_TERMS.join("\n\n") + "\n\n" + FINAL_SALE_TERMS + "\n" + LEGAL_TERMS
+      : FINAL_SALE_TERMS + "\n" + LEGAL_TERMS;
+    if (!window.confirm("Confirma que informaste al cliente las condiciones antes del cobro:\n\n" + terms)) return;
     let params;
     try {
       const operationId=newCheckoutOperationId();
@@ -1445,6 +1474,10 @@ function VentasDonatelloPOSApp() {
                       </div>
                     </div>
 
+                    <details style={{ margin: "10px 0" }}>
+                      <summary style={{ fontWeight: 800 }}>Condiciones comerciales antes del cobro</summary>
+                      <CommercialTerms layaway={saleMode === "layaway"} />
+                    </details>
                     <Button
                       disabled={
                         processingCheckout ||
@@ -1588,6 +1621,8 @@ function VentasDonatelloPOSApp() {
               layaways={layaways}
               loadLayaways={loadLayaways}
               loadSales={loadSales}
+              loadProducts={loadProducts}
+              canCancel={insightsPermission === true}
               userId={session?.user?.id}
               serverPending={serverPending}
               onServerPendingChange={setServerPending}
@@ -2200,7 +2235,7 @@ function ReceiptModal({ sale, onClose }) {
               <img src={logoDonatello} alt="Ventas Donatello" />
             </div>
             <h2>VENTAS DONATELLO</h2>
-            <p className="ticket-brand-line">Bazar • Hogar • Muebles • Iluminación • Juguetes</p>
+            <p className="ticket-brand-line">Un refugio para consentir tu hogar</p>
             <p className="ticket-doc-title">{isLayaway ? "Comprobante de Apartado" : "Comprobante de Venta"}</p>
           </div>
 
@@ -2324,22 +2359,7 @@ function ReceiptModal({ sale, onClose }) {
             )}
           </div>
 
-          {isLayaway && (
-            <p
-              style={{
-                marginTop: 12,
-                paddingTop: 10,
-                borderTop: "1px dashed #aaa",
-                color: "#444",
-                fontSize: "0.8rem",
-                lineHeight: 1.35,
-                textAlign: "center",
-              }}
-            >
-              El apartado se mantiene vigente hasta la fecha acordada.
-              Posterior a ese plazo, el anticipo podrá utilizarse como saldo a favor en otra compra.
-            </p>
-          )}
+          <CommercialTerms layaway={isLayaway} signature={isLayaway} currentPolicy={true} />
 
           <div className="ticket-catalog-box">
             <p>Escanea y descubre más productos</p>
@@ -2494,7 +2514,7 @@ function PaymentReceiptModal({ receipt, onClose }) {
               <img src={logoDonatello} alt="Ventas Donatello" />
             </div>
             <h2>VENTAS DONATELLO</h2>
-            <p className="ticket-brand-line">Bazar • Hogar • Muebles • Iluminación • Juguetes</p>
+            <p className="ticket-brand-line">Un refugio para consentir tu hogar</p>
             <p className="payment-ticket-title">
               {isLiquidation ? "RECIBO DE LIQUIDACIÓN" : "RECIBO DE ABONO"}
             </p>
@@ -2550,9 +2570,11 @@ function PaymentReceiptModal({ receipt, onClose }) {
           )}
 
           <p className="payment-ticket-note">
-            Este recibo ampara únicamente el abono registrado sobre el apartado indicado.
-            Conserva este comprobante para cualquier aclaración.
+            {receipt.type === "liquidation"
+              ? "Este recibo acredita la liquidación del apartado. Conserva este comprobante."
+              : "Este recibo ampara únicamente el abono registrado sobre el apartado indicado. Conserva este comprobante para cualquier aclaración."}
           </p>
+          <CommercialTerms layaway={receipt.type !== "liquidation"} currentPolicy={true} />
 
           <p className="payment-ticket-footer">
             ✨ Gracias por confiar en Ventas Donatello ✨
@@ -3015,8 +3037,12 @@ function SalesSection({ sales, loadingSales, loadSales, loadProducts }) {
 }
 
 
-function LayawaysSection({ layaways, loadLayaways, loadSales, userId,
+function LayawaysSection({ layaways: allLayaways, loadLayaways, loadSales, loadProducts, canCancel, userId,
   serverPending, onServerPendingChange, onServerPendingReload }) {
+  const layaways = allLayaways.filter(item => String(item.status || "").trim().toLowerCase() === "active");
+  const cancelledLayaways = allLayaways.filter(item => item.status === "cancelled");
+  const [cancellingId, setCancellingId] = useState(null);
+  const cancellationLock = useRef(false);
   const [selected, setSelected] = useState(null);
   const [payment, setPayment] = useState("");
   const [loadingLayaways, setLoadingLayaways] = useState(false);
@@ -3199,8 +3225,32 @@ function LayawaysSection({ layaways, loadLayaways, loadSales, userId,
     }
   }
 
+  async function cancelLayaway(item) {
+    if (!canCancel || cancellationLock.current || processingPayment || layawayPaymentLock.current || pendingLayawayPayment || serverPending !== null) return;
+    const reason = window.prompt("Motivo de cancelación del apartado #" + item.id + ":");
+    if (reason === null) return;
+    if (reason.trim().length < 3 || reason.trim().length > 500) { alert("Escribe un motivo de 3 a 500 caracteres."); return; }
+    if (!window.confirm("¿Cancelar apartado #" + item.id + "?\n\nSe liberará la mercancía al inventario.\nAnticipo registrado: " + money(item.deposit) + ".\nNo se generará devolución, venta ni movimiento de caja automático.\nEsta operación no se puede deshacer.")) return;
+    cancellationLock.current = true;
+    setCancellingId(item.id);
+    try {
+      const { data, error } = await supabase.rpc("donatello_cancel_layaway", { p_layaway_id: item.id, p_reason: reason.trim() });
+      if (error) throw error;
+      if (data?.status !== "cancelled") throw new Error("No se recibió confirmación del servidor");
+      setSelected(null);
+      await Promise.allSettled([loadLayaways(), loadProducts(), loadSales()]);
+      alert("Apartado #" + item.id + " cancelado. Inventario liberado. Anticipo histórico: " + money(data.deposit) + ". Sin movimientos financieros automáticos.");
+    } catch (error) {
+      await Promise.allSettled([loadLayaways(), loadProducts()]);
+      alert("No se pudo confirmar la cancelación: " + error.message + ". Revisa el historial y el inventario antes de volver a intentar.");
+    } finally {
+      cancellationLock.current = false;
+      setCancellingId(null);
+    }
+  }
+
   async function liquidateLayaway() {
-    if(processingPayment || layawayPaymentLock.current ||
+    if(cancellationLock.current || processingPayment || layawayPaymentLock.current ||
        pendingLayawayPayment || serverPending!==null) return;
     if(!selected) {alert("No hay apartado seleccionado.");return;}
     const amount=Number(payment),currentBalance=Number(selected.balance);
@@ -3413,7 +3463,7 @@ function LayawaysSection({ layaways, loadLayaways, loadSales, userId,
 
               <div className="layaway-actions">
                 <Button
-                  disabled={processingPayment || Boolean(pendingLayawayPayment) ||
+                  disabled={cancellingId !== null || processingPayment || Boolean(pendingLayawayPayment) ||
                     serverPending!==null}
                   onClick={() => {
                     setSelected(item);
@@ -3433,6 +3483,13 @@ function LayawaysSection({ layaways, loadLayaways, loadSales, userId,
                 >
                   Historial / Reimprimir
                 </Button>
+                {canCancel && (
+                  <Button variant="secondary" style={{ color: "#b91c1c", borderColor: "#b91c1c" }}
+                    disabled={cancellingId !== null || processingPayment || Boolean(pendingLayawayPayment) || serverPending !== null}
+                    onClick={() => cancelLayaway(item)}>
+                    {cancellingId === item.id ? "Cancelando..." : "Cancelar apartado"}
+                  </Button>
+                )}
               </div>
 
               {Number(expandedLayawayHistoryId) === Number(item.id) && (
@@ -3495,6 +3552,20 @@ function LayawaysSection({ layaways, loadLayaways, loadSales, userId,
           ))}
         </div>
       )}
+
+      <Card className="layaway-payments-card">
+        <div className="sales-header"><div><span className="eyebrow">Auditoría</span><h2>Apartados cancelados</h2><p className="muted">Mercancía liberada; anticipos históricos sin movimiento financiero automático.</p></div></div>
+        {cancelledLayaways.length === 0 ? <p className="muted">No hay apartados cancelados.</p> :
+          <div className="sale-items-list">{cancelledLayaways.map(item => (
+            <div className="sale-item-row" key={item.id}>
+              <div><strong>#{item.id} · {item.customer_name}</strong>
+                <span>{item.cancelled_at ? new Date(item.cancelled_at).toLocaleString("es-MX") : "Fecha no registrada"} · {item.cancellation_reason || "Sin motivo"}</span>
+                <span>{Array.isArray(item.items) ? item.items.map(p => p.name + " × " + p.qty).join(", ") : ""}</span>
+              </div>
+              <div style={{ textAlign: "right" }}><b>{money(item.deposit)}</b><span>Anticipo histórico</span></div>
+            </div>
+          ))}</div>}
+      </Card>
 
       <Card className="layaway-payments-card">
         <div className="sales-header layaway-payments-heading">
@@ -3571,7 +3642,7 @@ function LayawaysSection({ layaways, loadLayaways, loadSales, userId,
 
                 <Button
                   onClick={liquidateLayaway}
-                  disabled={processingPayment || Boolean(pendingLayawayPayment) ||
+                  disabled={cancellingId !== null || processingPayment || Boolean(pendingLayawayPayment) ||
                     serverPending!==null}
                 >
                   {processingPayment ? "Procesando..." : "Confirmar pago"}
