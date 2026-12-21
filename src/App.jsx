@@ -9,6 +9,7 @@ import { toPng } from "html-to-image";
 import { BrowserRouter, Routes, Route, Link, useLocation } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import InventoryPage from "./pages/InventoryPage";
+import AtlasCreativePage from "./pages/AtlasCreativePage";
 import AddProductPage from "./pages/AddProductPage";
 import PaymentFeeSettingsPage from "./pages/PaymentFeeSettingsPage";
 import DonatelloWhatsAppBotPage from "./pages/DonatelloWhatsAppBotPage";
@@ -1552,6 +1553,7 @@ function VentasDonatelloPOSApp() {
           }
         />
 
+        <Route path="/atlas-creativo" element={<AtlasCreativePage products={products} />} />
         <Route
           path="/agregar"
           element={<AddProductPage products={products} loadProducts={loadProducts} />}
