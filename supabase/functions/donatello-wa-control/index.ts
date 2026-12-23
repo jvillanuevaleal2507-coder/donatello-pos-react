@@ -76,6 +76,8 @@ function detailsWithFlags(data: any) {
     app_secret_ready: Boolean(Deno.env.get("META_DONATELLO_APP_SECRET")),
     verify_token_ready: Boolean(Deno.env.get("DONATELLO_WA_VERIFY_TOKEN")),
     autosend_permitted: Deno.env.get("DONATELLO_WA_AUTOSEND_ENABLED") === "true",
+    release_mode: Deno.env.get("DONATELLO_WA_RELEASE_MODE") || "off",
+    pilot_ready: /^(?:52|521)\d{10}$/.test(cleanPhone(Deno.env.get("DONATELLO_WA_PILOT_PHONE"))),
   };
 }
 Deno.serve(async (req: Request) => {
@@ -138,6 +140,10 @@ Deno.serve(async (req: Request) => {
       if (typeof args.enabled !== "boolean") return json({ error: "estado_invalido" }, 400, origin);
       if (args.enabled && Deno.env.get("DONATELLO_WA_AUTOSEND_ENABLED") !== "true") {
         return json({ error: "La autorización final de envíos sigue apagada en Supabase." }, 409, origin);
+      }
+      const mode = Deno.env.get("DONATELLO_WA_RELEASE_MODE") || "off";
+      if (args.enabled && mode !== "live" && !(mode === "pilot" && /^(?:52|521)\d{10}$/.test(cleanPhone(Deno.env.get("DONATELLO_WA_PILOT_PHONE"))))) {
+        return json({ error: "Configura el modo piloto y el número de prueba antes de habilitar envíos." }, 409, origin);
       }
       const { data, error } = await service.rpc("donatello_wa_set_bot_enabled", { p_enabled: args.enabled });
       if (error || data !== true) return json({ error: "No se pudo cambiar el estado; verifica la conexión de Meta." }, 409, origin);

@@ -29,6 +29,7 @@ async function rpc(name: string, args: Record<string,unknown> = {}) {
 async function handleInbound(message: any, phoneId: string, waba: string, config: any) {
   if (!message?.id || typeof message.id !== "string" || !message.id.startsWith("wamid.") ||
     message.id.length>256) return;
+  if (message.group_id || message.groupId || !/^\+?\d{8,16}$/.test(String(message.from||""))) return;
   const sender = canonicalPhone(message.from);
   if (!/^\d{8,16}$/.test(sender)) return;
   const accepted = await rpc("donatello_wa_receive",{
@@ -41,6 +42,13 @@ async function handleInbound(message: any, phoneId: string, waba: string, config
     await rpc("donatello_wa_finish",{p_message_id:message.id,p_status:"paused"});
     return;
   }
+  // Fail closed: pilot sends only to the configured test number; live requires explicit release.
+  const releaseMode = Deno.env.get("DONATELLO_WA_RELEASE_MODE") || "off";
+  const pilotPhone = canonicalPhone(Deno.env.get("DONATELLO_WA_PILOT_PHONE"));
+  if (releaseMode !== "live" && !(releaseMode === "pilot" && /^52\d{10}$/.test(pilotPhone) && sender === pilotPhone)) {
+    await rpc("donatello_wa_finish",{p_message_id:message.id,p_status:"paused"});
+    return;
+  }
   if (message.type !== "text" ||
       typeof message?.text?.body !== "string" ||
       message.text.body.length>2000 || !message.text.body.trim()) {
@@ -49,15 +57,42 @@ async function handleInbound(message: any, phoneId: string, waba: string, config
     return;
   }
 
-  // Inventory contains ONLY publicly published fields, never cost/profit.
-  const { data: products, error } = await admin.from("products")
-    .select("id,name,code,category,price,stock")
-    .gt("stock",0).order("id",{ascending:false}).limit(250);
-  if (error) {
-    await rpc("donatello_wa_finish",{p_message_id:message.id,p_status:"uncertain"});
-    return;
+  const body = message.text.body;
+  const code = body.match(/\bDON-\d{1,12}\b/i)?.[0]?.toUpperCase();
+  const id = body.match(/https:\/\/catalogo\.ventasdonatello\.com\/p\/(\d{1,15})(?![\w/])/i)?.[1];
+  let previousTopic = null;
+  try { previousTopic = await rpc("donatello_wa_topic",{p_phone:sender}); } catch { /* optional context */ }
+  let answer;
+  if (code || id) {
+    let query = admin.from("products").select("id,name,code,category,price,stock");
+    if (code) query = query.eq("code",code);
+    if (id) query = query.eq("id",id);
+    const {data:p,error} = await query.maybeSingle();
+    if (error || !p || p.stock == null || !Number.isFinite(Number(p.stock))) {
+      answer = {text:"¡Hola! 😊 Gracias por tu interés. Te paso con una persona de Donatello para confirmar la disponibilidad de ese artículo.",human:true,topic:"catalogo"};
+    } else if (Number(p.stock)>0) {
+      const price = p.price != null && Number(p.price)>0 ? " por $"+Number(p.price).toLocaleString("es-MX",{maximumFractionDigits:2})+" MXN" : "";
+      answer = {text:"¡Hola! 😊 Tenemos disponible "+String(p.name)+price+", según nuestro inventario. ¿Te gustaría venir a verlo o prefieres que te ayudemos a apartarlo?",human:false,topic:"catalogo"};
+    } else {
+      answer = {text:"¡Hola! 😊 Por ahora "+String(p.name)+" no tiene existencia registrada. ¿Te gustaría que revisemos otras opciones o que una persona de Donatello te confirme?",human:false,topic:"catalogo"};
+    }
+  } else {
+    const {data:products,error} = await admin.from("products").select("id,name,code,category,price,stock").gt("stock",0).order("id",{ascending:false}).limit(250);
+    if (error) {
+      await rpc("donatello_wa_finish",{p_message_id:message.id,p_status:"uncertain"});
+      return;
+    }
+    answer = commercialReply(body,products || [],previousTopic);
   }
-  const answer = commercialReply(message.text.body,products || []);
+  if ((code || id) && !previousTopic && answer.text) {
+    answer.text = "Soy el asistente virtual de Ventas Donatello. 😊\n\n" + answer.text;
+  }
+  if ((code || id) && answer.human && answer.text) {
+    answer.text += "\n\nPor favor, espera un momento y nuestro personal te atenderá.";
+  }
+  if (answer.topic && !answer.human) {
+    try { await rpc("donatello_wa_topic",{p_phone:sender,p_topic:answer.topic}); } catch { /* optional context */ }
+  }
   if (answer.human && !answer.text) {
     await rpc("donatello_wa_contact_handoff",{p_phone:sender,p_human:true});
     await rpc("donatello_wa_finish",{p_message_id:message.id,p_status:"manual"});
@@ -104,11 +139,29 @@ async function handleEcho(echo:any,phoneId:string,waba:string,displayPhone:strin
   if (!echo || typeof echo.id!=="string" || !echo.id.startsWith("wamid.") ||
       canonicalPhone(echo.from)!==canonicalPhone(displayPhone) ||
       !["text","image","video","audio","document","sticker","location","contacts"].includes(echo.type)) return;
+  if (echo.group_id || echo.groupId || !/^\+?\d{8,16}$/.test(String(echo.to||""))) return;
   const recipient=canonicalPhone(echo.to);
   if (!/^\d{8,16}$/.test(recipient))return;
-  await rpc("donatello_wa_receive",{
-    p_message_id:echo.id,p_phone_id:phoneId,p_waba:waba,p_from:recipient,p_human:true,
+  // Commands are only accepted in signed business-app echoes, never from a customer.
+  const command = echo.type === "text" && typeof echo.text?.body === "string"
+    ? echo.text.body.trim().toLowerCase() : "";
+  const resume = ["/bot","bot","/reactivar","reactivar",
+    "¡gracias por comunicarte con ventas donatello! seguimos a tus órdenes. 😊"].includes(command);
+  const seconds = Number(echo.timestamp);
+  if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds >= 10000000000) {
+    console.warn("donatello-wa-webhook: invalid operator timestamp");
+    // Fail closed: no unsigned/undated resume; manual messages still pause.
+    if (!resume) await rpc("donatello_wa_receive",{
+      p_message_id:echo.id,p_phone_id:phoneId,p_waba:waba,p_from:recipient,p_human:true,
+    });
+    return;
+  }
+  const result=await rpc("donatello_wa_operator_echo",{
+    p_message_id:echo.id,p_phone_id:phoneId,p_waba:waba,p_from:recipient,
+    p_sent_at:new Date(seconds*1000).toISOString(),p_resume:resume,
   });
+  console.info("donatello-wa-webhook: operator echo",result);
+
 }
 
 Deno.serve(async (req: Request) => {
