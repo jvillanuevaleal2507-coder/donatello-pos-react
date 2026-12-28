@@ -1,0 +1,11 @@
+import {strict as assert} from 'node:assert';
+import {imageKind,validateInput} from './atlas-capture.mjs';
+let count=0; const ok=(fn)=>{fn();count++};
+const p={requestId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',name:'Table',category:'Furniture',costMxn:100,targetNet:150,approvedPublicPrice:160,stock:1,files:[]};
+ok(()=>assert.equal(validateInput(p),p));
+for(const v of [{name:''},{costMxn:0},{costMxn:NaN},{targetNet:149.99},{stock:-1},{stock:1.5},{files:['a','b','c','d','e']},{requestId:'invalid'},{approvedPublicPrice:10.001},{delete:true}]) ok(()=>assert.throws(()=>validateInput({...p,...v})));
+ok(()=>assert.equal(imageKind(Buffer.from([255,216,255]))[0],'jpg'));
+ok(()=>assert.equal(imageKind(Buffer.from([137,80,78,71,13,10,26,10]))[0],'png'));
+ok(()=>assert.equal(imageKind(Buffer.from('RIFF0000WEBP'))[0],'webp'));
+ok(()=>assert.throws(()=>imageKind(Buffer.from('not photo'))));
+console.log(count+' client checks passed');
