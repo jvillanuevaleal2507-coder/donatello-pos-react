@@ -1,6 +1,6 @@
 # Captura restringida Atlas (Donatello)
 No sustituye el POS, no usa service_role y no requiere una cuenta de administrador.
-Se entrega cerrada: miembros activos = 0. No agregar al usuario Atlas a pos_authorized_users.
+La migración se entrega cerrada (0 miembros activos); la identidad exclusiva se activó posteriormente mediante el procedimiento descrito abajo. No agregar al usuario Atlas a pos_authorized_users.
 ## Activación
 1. Crear una identidad dedicada en Supabase Auth mediante su flujo normal de invitación/confirmación. No reutilizar cuenta admin.
 2. El administrador agrega únicamente ese UUID a atlas_capture_private.members (active=true). Para revocar, cambiar active=false; no requiere esperar expiración del JWT.
@@ -20,7 +20,13 @@ Auditoría: atlas_capture_private.receipts conserva actor, UUID, datos y resulta
 `node scripts/atlas-capture.test.mjs`.
 `supabase/atlas-capture/002_rollback_security_tests.sql`: ejecutar después de migración únicamente en transacción reversible; simula identidad, altas y denegaciones y revierte filas de prueba (la secuencia de identidad puede avanzar). No se prueba aquí una sesión de Auth real ni carga binaria por HTTP.
 ## Pendientes de aceptación
-- Confirmar correo exclusivo y canal seguro de credenciales / conexión de ChatGPT con identidad limitada. No se debe usar SQL administrativo como si fuera el capturista.
+- Mantener el acceso por enlace temporal a la identidad limitada; no usar SQL administrativo como si fuera el capturista.
 - Verificar API HTTP real y una carga de foto real antes de usar en operación diaria. Revisar funcionamiento del catálogo en un producto nuevo.
 - Datos comerciales ampliados (marca/modelo/descripción/referencia en atlas_product_intelligence) no se escriben en esta primera versión.
 - No hay garantía de que herramientas de ChatGPT sean gratuitas o tengan acceso a una sesión persistente entre chats.
+
+## Validación de la identidad real (28-dic-2026)
+- Identidad exclusiva confirmada por correo y activada en la lista privada; no pertenece a pos_authorized_users.
+- Inicio de sesión sin contraseña mediante enlace de un solo uso a la cuenta autorizada; la segunda autenticación funcionó sin crear otro usuario. Solicitar el enlace con create_user=false en siguientes sesiones; usar exclusivamente enlaces del proyecto y la identidad dedicada, nunca los de administradores. Usar el token de acceso solo durante la operación y cerrar sesión. No guardar tokens, enlaces, correos privados o contraseñas en GitHub.
+- HTTP real: cotización objetivo neto MXN 1500 -> público MXN 1600 (200); ruta de foto propia permitida y ajena rechazada; consulta de ventas vacía; consulta de cobro rechazada 403; alta inválida rechazada 400. Sesiones cerradas 204. El inventario permaneció sin nuevas altas.
+- Pendiente: primera alta real autorizada, carga de fotografías y verificación de catálogo. No se ha probado la disponibilidad del flujo de herramientas en cada conversación futura.
