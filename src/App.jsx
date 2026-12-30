@@ -23,6 +23,17 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+// This is only a UI visibility check; Supabase Auth and existing RLS policies
+// still enforce identity and privileges. Do not publish the capture email address.
+const CAPTURE_EMAIL_DIGEST = "4cc740034153eaa82dde8c88c544c30168c1be194ec4caa9ca6de2053a8ce23d";
+async function isCaptureEmail(value) {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized || !globalThis.crypto?.subtle) return false;
+  const bytes = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+  const digest = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return digest === CAPTURE_EMAIL_DIGEST;
+}
+
 const initialProducts = [];
 
 const LAYAWAY_TERMS = [
@@ -217,6 +228,21 @@ function VentasDonatelloPOSApp() {
   const [insightsPermission, setInsightsPermission] = useState(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [captureEmail, setCaptureEmail] = useState("");
+  const [magicLinkBusy, setMagicLinkBusy] = useState(false);
+  const [magicLinkStatus, setMagicLinkStatus] = useState("");
+  const magicLinkRequestRef = useRef(false);
+  const magicLinkLastSentRef = useRef(0);
+  useEffect(() => {
+    let active = true;
+    const candidate = email.trim().toLowerCase();
+    void isCaptureEmail(candidate).then((matches) => {
+      if (active) setCaptureEmail(matches ? candidate : "");
+    }).catch(() => {
+      if (active) setCaptureEmail("");
+    });
+    return () => { active = false; };
+  }, [email]);
   const [discountPercent, setDiscountPercent] = useState(0);
   const [saleMode, setSaleMode] = useState("sale");
   const [customerName, setCustomerName] = useState("");
@@ -593,6 +619,39 @@ function VentasDonatelloPOSApp() {
 
     if (error) {
       alert(`No se pudo iniciar sesión: ${error.message}`);
+    }
+  }
+
+  async function requestCaptureMagicLink() {
+    const candidate = email.trim().toLowerCase();
+    if (!captureEmail || captureEmail !== candidate || magicLinkRequestRef.current) return;
+    if (Date.now() - magicLinkLastSentRef.current < 60000) {
+      setMagicLinkStatus("Espera un minuto antes de solicitar otro enlace.");
+      return;
+    }
+    magicLinkRequestRef.current = true;
+    setMagicLinkBusy(true);
+    setMagicLinkStatus("");
+    try {
+      if (!(await isCaptureEmail(candidate))) return;
+      const { error } = await supabase.auth.signInWithOtp({
+        email: candidate,
+        options: {
+          shouldCreateUser: false,
+          emailRedirectTo: "https://pos.ventasdonatello.com/",
+        },
+      });
+      if (error) {
+        setMagicLinkStatus("No se pudo enviar el enlace. Espera un momento e inténtalo nuevamente.");
+      } else {
+        magicLinkLastSentRef.current = Date.now();
+        setMagicLinkStatus("Enlace temporal enviado. Revisa el correo de la cuenta capturista.");
+      }
+    } catch {
+      setMagicLinkStatus("No se pudo solicitar el enlace. Comprueba tu conexión e inténtalo nuevamente.");
+    } finally {
+      magicLinkRequestRef.current = false;
+      setMagicLinkBusy(false);
     }
   }
 
@@ -1095,7 +1154,10 @@ function VentasDonatelloPOSApp() {
                 type="email"
                 placeholder="Correo"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setMagicLinkStatus("");
+                }}
                 autoComplete="email"
                 style={{
                   minHeight: 60,
@@ -1130,6 +1192,23 @@ function VentasDonatelloPOSApp() {
               >
                 Ingresar
               </Button>
+              {captureEmail && captureEmail === email.trim().toLowerCase() && (
+                <>
+                  <Button
+                    variant="secondary"
+                    onClick={requestCaptureMagicLink}
+                    disabled={magicLinkBusy}
+                    style={{ minHeight: 48, fontWeight: 700 }}
+                  >
+                    {magicLinkBusy ? "Enviando enlace..." : "Acceso temporal de capturista"}
+                  </Button>
+                  {magicLinkStatus && (
+                    <p role="status" aria-live="polite" style={{ fontSize: "0.9rem", textAlign: "center" }}>
+                      {magicLinkStatus}
+                    </p>
+                  )}
+                </>
+              )}
             </div>
           </Card>
         </main>
