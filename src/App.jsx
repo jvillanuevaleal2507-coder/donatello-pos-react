@@ -4,6 +4,7 @@ import { buildAtomicCheckoutParams, submitAtomicCheckout, checkAtomicCheckoutSta
 import { newLayawayPaymentId, readPendingLayawayPayment, storePendingLayawayPayment, clearPendingLayawayPayment, buildLayawayPaymentParams, submitLayawayPayment, checkLayawayPayment, cancelLayawayPayment } from "./lib/atomicLayawayPayments.js";
 import { reservePosOperation, recoverPosOperation, acknowledgePosOperation } from "./lib/serverPendingOperations.js";
 import { readCashierDraft, saveCashierDraft, forgetCashierDraft } from "./lib/cashierDraft.js";
+import { cartQuantity, cartQuantityLimit, adjustCartQuantity, cartStockConflict } from "./lib/cartQuantity.js";
 import QRCode from "qrcode";
 import { toPng } from "html-to-image";
 import { BrowserRouter, Routes, Route, Link, useLocation } from "react-router-dom";
@@ -259,6 +260,7 @@ function VentasDonatelloPOSApp() {
   const scanTimerRef = useRef(null);
   const [quickSearch, setQuickSearch] = useState("");
   const lastScannedRef = useRef({ value: "", time: 0 });
+  const scanAddRef = useRef(null);
 
   useEffect(() => {
     if (!products.length || typeof window === "undefined") return;
@@ -752,6 +754,9 @@ function VentasDonatelloPOSApp() {
   }, [products]);
 
   const change = Number(received || 0) - totalFinal;
+  const stockConflict = useMemo(() => cartStockConflict(cart, products), [cart, products]);
+  const cartEditingLocked = processingCheckout || Boolean(pendingCheckoutId) ||
+    serverPending?.kind === "checkout";
 
    
   function addToCartByCode(code) {
@@ -767,34 +772,37 @@ function VentasDonatelloPOSApp() {
   }
 
   function addToCart(product) {
-    if (Number(product.stock || 0) <= 0) {
+    if (checkoutPendingRef.current || cartEditingLocked || loadingProducts) return;
+    const current = products.find(p => p.id === product.id);
+    const limit = cartQuantityLimit(current);
+    if (limit === 0) {
       setScanStatus("Producto sin stock disponible");
       return;
     }
+    if (cartQuantity(cart, current.id) >= limit) {
+      setScanStatus("No puedes agregar más piezas que el stock disponible");
+      return;
+    }
 
-    setCart((prev) => {
-      const existing = prev.find((item) => item.id === product.id);
-      const qtyInCart = existing ? existing.qty : 0;
+    setCart(prev => adjustCartQuantity(prev, current, 1));
+    setScanStatus(`Agregado: ${current.name}`);
+  }
 
-      if (qtyInCart + 1 > Number(product.stock || 0)) {
-        setScanStatus("No puedes agregar más piezas que el stock disponible");
-        return prev;
-      }
-
-      if (existing) {
-        return prev.map((item) =>
-          item.id === product.id ? { ...item, qty: item.qty + 1 } : item
-        );
-      }
-      return [...prev, { ...product, qty: 1 }];
-    });
-
-    setScanStatus(`Agregado: ${product.name}`);
+  function decreaseCartQuantity(item) {
+    if (checkoutPendingRef.current || cartEditingLocked) return;
+    setCart(prev => adjustCartQuantity(prev, item, -1));
   }
 
   function removeFromCart(id) {
-    setCart((prev) => prev.filter((item) => item.id !== id));
+    if (checkoutPendingRef.current || cartEditingLocked) return;
+    setCart(prev => prev.filter(item => item.id !== id));
   }
+
+  // A running QR interval must use the latest inventory and checkout lock.
+  useEffect(() => {
+    scanAddRef.current = addToCartByCode;
+    return () => { scanAddRef.current = null; };
+  });
 
   function resetDueDate() {
     const date = new Date();
@@ -910,11 +918,10 @@ function VentasDonatelloPOSApp() {
         Number(depositAmount) <= 0 || Number(depositAmount) > totalFinal)) {
       setScanStatus("Revisa el nombre y el anticipo del apartado"); return;
     }
-    for (const item of cart) {
-      const current = products.find((p) => p.id === item.id);
-      if (!current || Number(current.stock || 0) < Number(item.qty || 0)) {
-        setScanStatus("Stock insuficiente: " + item.name); return;
-      }
+    if (loadingProducts || stockConflict) {
+      setScanStatus(loadingProducts ? "Espera a que se actualice el inventario" :
+        "Stock insuficiente: " + stockConflict.name);
+      return;
     }
     const terms = saleMode === "layaway"
       ? LAYAWAY_TERMS.join("\n\n") + "\n\n" + FINAL_SALE_TERMS + "\n" + LEGAL_TERMS
@@ -1026,8 +1033,7 @@ function VentasDonatelloPOSApp() {
               const isSameRecent = lastScannedRef.current.value === value && now - lastScannedRef.current.time < 1800;
               if (!isSameRecent) {
                 lastScannedRef.current = { value, time: now };
-                addToCartByCode(value);
-                setScanStatus(`QR detectado: ${value}`);
+                scanAddRef.current?.(value);
               }
             }
           }
@@ -1323,6 +1329,7 @@ function VentasDonatelloPOSApp() {
                             <button
                               key={p.id}
                               className="quick-result-btn sale-result-btn"
+                              disabled={cartEditingLocked || loadingProducts || cartQuantity(cart, p.id) >= cartQuantityLimit(p)}
                               onClick={() => {
                                 addToCart(p);
                                 setQuickSearch("");
@@ -1336,7 +1343,7 @@ function VentasDonatelloPOSApp() {
                               </div>
                               <div className="sale-result-meta">
                                 <strong>{money(p.price)}</strong>
-                                <span>Stock {p.stock}</span>
+                                <span>Stock {p.stock}{cartQuantity(cart, p.id) > 0 ? ` · En carrito: ${cartQuantity(cart, p.id)}` : ""}</span>
                               </div>
                             </button>
                           ))}
@@ -1396,6 +1403,7 @@ function VentasDonatelloPOSApp() {
                         }}
                       />
                       <Button
+                        disabled={cartEditingLocked || loadingProducts}
                         onClick={() => {
                           addToCartByCode(manualCode);
                           setManualCode("");
@@ -1425,19 +1433,43 @@ function VentasDonatelloPOSApp() {
                       </div>
                     ) : (
                       <div className="cart-list sale-cart-list">
-                        {cart.map((item) => (
-                          <div className="cart-item sale-cart-item" key={item.id}>
-                            <ProductImage src={item.image_url} alt={item.name} small />
-                            <div className="cart-info">
-                              <strong>{item.name}</strong>
-                              <span>{item.code} · Cant. {item.qty}</span>
+                        {cart.map((item) => {
+                          const current = products.find(p => p.id === item.id);
+                          const limit = cartQuantityLimit(current);
+                          const outOfStock = item.qty > limit;
+                          return (
+                            <div className="cart-item sale-cart-item" key={item.id}>
+                              <ProductImage src={item.image_url} alt={item.name} small />
+                              <div className="cart-info">
+                                <strong>{item.name}</strong>
+                                <span>{item.code} · {money(item.price)} por unidad</span>
+                              </div>
+                              <div className="cart-price">
+                                <strong>{money(Number(item.price || 0) * item.qty)}</strong>
+                                <button disabled={cartEditingLocked} onClick={() => removeFromCart(item.id)} type="button">Quitar</button>
+                              </div>
+                              <div className="sale-cart-quantity">
+                                <div className="sale-cart-stepper" role="group" aria-label={`Cantidad de ${item.name}`}>
+                                  <button type="button" aria-label={`Disminuir cantidad de ${item.name}`}
+                                    disabled={cartEditingLocked || item.qty <= 1}
+                                    onClick={() => decreaseCartQuantity(item)}>−</button>
+                                  <output aria-label="Cantidad" aria-live="polite">{item.qty}</output>
+                                  <button type="button" aria-label={`Aumentar cantidad de ${item.name}`}
+                                    disabled={cartEditingLocked || loadingProducts || item.qty >= limit}
+                                    onClick={() => addToCart(item)}>+</button>
+                                </div>
+                                <div className="sale-cart-stock">
+                                  {loadingProducts ? <span>Actualizando stock…</span> : <>
+                                    <span>Stock disponible: {Number(current?.stock || 0)}</span>
+                                    {outOfStock
+                                      ? <strong role="alert">Reduce la cantidad o quita el producto.</strong>
+                                      : item.qty === limit && <small>Límite alcanzado</small>}
+                                  </>}
+                                </div>
+                              </div>
                             </div>
-                            <div className="cart-price">
-                              <strong>{money(Number(item.price || 0) * item.qty)}</strong>
-                              <button onClick={() => removeFromCart(item.id)} type="button">Quitar</button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </Card>
@@ -1563,6 +1595,8 @@ function VentasDonatelloPOSApp() {
                         pendingCheckoutId !== null ||
                         serverPending !== null ||
                         cart.length === 0 ||
+                        loadingProducts ||
+                        Boolean(stockConflict) ||
                         (saleMode === "sale" && Number(received || 0) < totalFinal) ||
                         (saleMode === "layaway" && Number(depositAmount || 0) <= 0)
                       }
@@ -6657,6 +6691,71 @@ body {
   padding: 9px;
 }
 
+.sale-cart-quantity {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid #eee5dd;
+}
+.sale-cart-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.sale-cart-stepper button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid #d9d0c5;
+  border-radius: 10px;
+  background: white;
+  color: var(--dark);
+  font: inherit;
+  font-size: 1.35rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.sale-cart-stepper button:disabled,
+.sale-cart-item .cart-price button:disabled,
+.sale-result-btn:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+.sale-cart-stepper button:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 2px;
+}
+.sale-cart-stepper output {
+  min-width: 36px;
+  text-align: center;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
+.sale-cart-stock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: .76rem;
+  color: var(--muted);
+  flex: 1 1 90px;
+  text-align: right;
+}
+.sale-cart-stock strong {
+  color: #a5261a;
+}
+.sale-cart-stock small {
+  font-size: .73rem;
+  font-weight: 700;
+}
+.sale-cart-item .cart-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .sale-cart-item .product-img.small {
   width: 46px;
   height: 46px;
