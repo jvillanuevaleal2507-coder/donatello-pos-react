@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-// CI runs this file explicitly; include the cashier-draft regression suite.
+// CI runs this file explicitly; include the cashier draft and quantity regression suites.
 import "./cashier-draft.test.mjs";
+import "./cart-quantity.test.mjs";
 import { readFileSync } from "node:fs";
 import {
   buildAtomicCheckoutParams, submitAtomicCheckout,
