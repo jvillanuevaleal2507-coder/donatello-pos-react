@@ -1,7 +1,7 @@
 import { useState, useRef } from "react";
 import QRCode from "qrcode";
 import TotpCodeInput from "./TotpCodeInput.jsx";
-import { validTotp, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions } from "./adminMfa.js";
+import { validTotp, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions, shouldAutoSubmitTotp, lockTotpVerification } from "./adminMfa.js";
 
 const actionStyle={border:"none",borderRadius:10,background:"#174d36",color:"#fff",padding:"14px 18px",fontWeight:800,minHeight:48};
 const secondaryStyle={...actionStyle,background:"#f5f3ee",color:"#294135",border:"1px solid #b7c5ba"};
@@ -43,10 +43,19 @@ export default function AdminMfaGate({client, gate, onRetry, onSignOut}) {
       setCopyStatus("Mantén presionada la clave para copiarla manualmente.");
     }
   }
-  async function verify(e) {
+  function changeCode(next) {
+    if (pending.current) return;
+    setCode(next);
+    setMessage("");
+    if (shouldAutoSubmitTotp(code,next)) void verifyCode(next);
+  }
+  function verify(e) {
     e.preventDefault();
-    if(pending.current || !factor || !validTotp(code)) return;
-    pending.current=true;setBusy(true);setMessage("");
+    void verifyCode(code);
+  }
+  async function verifyCode(code) {
+    if (!lockTotpVerification(pending,factor,code)) return;
+    setBusy(true);setMessage("");
     try {
       const {error}=await client.auth.mfa.challengeAndVerify({factorId:factor,code});
       if(error) {setMessage("Código no válido o vencido. Revisa el reloj de tu dispositivo e intenta de nuevo.");return;}
@@ -94,7 +103,7 @@ export default function AdminMfaGate({client, gate, onRetry, onSignOut}) {
         {gate.factors.length > 1 && <label>Autenticador <select value={factor} onChange={e=>setFactor(e.target.value)} disabled={busy}>
           {gate.factors.map((f,index)=><option key={f.id} value={f.id}>{/^Donatello POS /.test(f.name)?`Autenticador ${index+1}`:f.name}</option>)}</select></label>}</>}
       <label htmlFor="pos-mfa-code">Código de seis dígitos</label>
-      <TotpCodeInput id="pos-mfa-code" value={code} onChange={setCode} disabled={busy}/>
+      <TotpCodeInput id="pos-mfa-code" value={code} onChange={changeCode} disabled={busy}/>
       <button style={actionStyle} disabled={busy||!factor||!validTotp(code)} type="submit">{busy?"Verificando...":"Verificar e ingresar"}</button>
     </form>}
     {enrollment && <button style={secondaryStyle} disabled={busy} onClick={cancelEnrollment}>Cancelar configuración</button>}

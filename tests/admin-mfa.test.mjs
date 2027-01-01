@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions, normalizeTotpCode } from "../src/security/adminMfa.js";
+import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions, normalizeTotpCode, shouldAutoSubmitTotp, lockTotpVerification } from "../src/security/adminMfa.js";
 const session={access_token:"synthetic",user:{id:"admin-id"}};
 function client({role="admin",active=true,memberError=null,currentLevel="aal1",nextLevel="aal1",factors=[],identity="admin-id",mfaError=null}={}){
   return {auth:{getUser:async()=>({data:{user:{id:identity}},error:null}),
@@ -91,4 +91,26 @@ test("seis casillas conservan ceros iniciales y permiten pegar un código separa
   assert.match(component,/autoComplete="one-time-code"/);
   assert.match(component,/inputMode="numeric"/);
   assert.match(component,/onPaste=\{paste\}/);
+});
+
+test("auto-submit al completar seis dígitos y pegar el código; nunca repite el mismo valor por render",()=>{
+  for(const pair of [["01234","012345"],["","012345"],["012345","012346"]]) assert.equal(shouldAutoSubmitTotp(...pair),true);
+  for(const pair of [["012345","012345"],["0123","01234"],["012345",""],["","12345x"]]) assert.equal(shouldAutoSubmitTotp(...pair),false);
+});
+test("lock síncrono bloquea doble reto entre auto-submit y botón manual; permite reintentar tras fallo",()=>{
+  const pending={current:false};
+  assert.equal(lockTotpVerification(pending,"factor","01234"),false);
+  assert.equal(lockTotpVerification(pending,"","012345"),false);
+  assert.equal(lockTotpVerification(pending,"factor","012345"),true);
+  assert.equal(lockTotpVerification(pending,"factor","012345"),false);
+  pending.current=false;
+  assert.equal(lockTotpVerification(pending,"factor","012346"),true);
+});
+test("pantalla usa el valor nuevo, conserva formulario y botón de reintento; sólo sale tras verify exitoso",()=>{
+  const source=readFileSync(new URL("../src/security/AdminMfaGate.jsx",import.meta.url),"utf8");
+  assert.match(source,/if \(shouldAutoSubmitTotp\(code,next\)\) void verifyCode\(next\)/);
+  assert.match(source,/onChange=\{changeCode\}/);
+  assert.match(source,/void verifyCode\(code\)/);
+  assert.match(source,/if\(error\) \{setMessage\([^}]+return;\}/);
+  assert.match(source,/finally \{pending\.current=false;setBusy\(false\);\}/);
 });

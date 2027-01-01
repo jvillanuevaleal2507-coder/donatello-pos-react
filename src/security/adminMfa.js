@@ -66,3 +66,17 @@ export function newTotpEnrollmentOptions() {
 export function normalizeTotpCode(value) {
   return String(value ?? "").replace(/[^0-9]/g, "").slice(0, 6);
 }
+
+// Trigger only on a new complete value, never from a render or a failed
+// response. Manual submit remains available for intentional retries.
+export function shouldAutoSubmitTotp(previous, next) {
+  return next !== previous && validTotp(next);
+}
+
+// Synchronous lock prevents auto-submit, Enter and the manual button from
+// starting parallel challenges before React can render the busy state.
+export function lockTotpVerification(pending, factor, code) {
+  if (pending.current || !factor || !validTotp(code)) return false;
+  pending.current = true;
+  return true;
+}
