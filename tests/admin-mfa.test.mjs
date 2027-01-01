@@ -72,3 +72,10 @@ test("reintentar enrolamiento genera un nombre distinto sin borrar factores prev
   assert.match(first.friendlyName,/^Donatello POS /);
   assert.notEqual(first.friendlyName,second.friendlyName);
 });
+
+test("pantalla de verificación pide sólo el código si existe un autenticador, sin cambiar el factor del challenge",()=>{
+  const source=readFileSync(new URL("../src/security/AdminMfaGate.jsx",import.meta.url),"utf8");
+  assert.match(source,/useState\(gate\.factors\?\.\[0\]\?\.id \|\| ""\)/);
+  assert.match(source,/gate\.factors\.length > 1 && <label>Autenticador/);
+  assert.match(source,/challengeAndVerify\(\{factorId:factor,code\}\)/);
+});

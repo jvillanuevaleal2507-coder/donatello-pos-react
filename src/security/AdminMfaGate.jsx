@@ -90,8 +90,8 @@ export default function AdminMfaGate({client, gate, onRetry, onSignOut}) {
     </>}
     {(gate.state==="verify" || enrollment) && <form onSubmit={verify} style={{display:"grid",gap:10}}>
       {gate.state==="verify" && <><p>Introduce el código actual de tu aplicación autenticadora.</p>
-        <label>Autenticador <select value={factor} onChange={e=>setFactor(e.target.value)} disabled={busy}>
-          {gate.factors.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label></>}
+        {gate.factors.length > 1 && <label>Autenticador <select value={factor} onChange={e=>setFactor(e.target.value)} disabled={busy}>
+          {gate.factors.map((f,index)=><option key={f.id} value={f.id}>{/^Donatello POS /.test(f.name)?`Autenticador ${index+1}`:f.name}</option>)}</select></label>}</>}
       <label htmlFor="pos-mfa-code">Código de seis dígitos</label>
       <input id="pos-mfa-code" type="text" inputMode="numeric" autoComplete="one-time-code"
         maxLength={6} value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} disabled={busy}/>
