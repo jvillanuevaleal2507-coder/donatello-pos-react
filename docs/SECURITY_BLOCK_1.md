@@ -65,3 +65,23 @@ la operación habitual no cambia. Tras salir de la sesión, volver a abrir la
 misma URL para comprobar el challenge con el código siguiente. No registrar
 ventas o apartados durante el proceso. La obligatoriedad en backend continúa
 pendiente de verificar el acceso y la recuperación del propietario.
+
+## Activación autorizada de producción — 31 dic 2026
+
+Se confirmó un administrador activo con TOTP verificado, una prueba real del
+challenge tras volver a iniciar sesión y cero reservas de pago pendientes en
+la inspección de corte. Las ocho definiciones RPC coincidieron con los hashes
+esperados. La versión anterior del POS permanece disponible para rollback.
+
+1. Variables Production `VITE_POS_REQUIRE_ADMIN_MFA=true` y
+   `POS_REQUIRE_ADMIN_MFA=true`; recompilar desde el branch main. Verificar el
+   dominio productivo y que el administrador puede entrar con AAL2.
+2. Comprobar reservas de nuevo al momento del cambio. Aplicar SQL de corte con
+   timeout de bloqueo y transacción, verificar políticas/RPC y asesor de seguridad.
+3. El control administrativo de WhatsApp requiere AAL2 en la función desplegada;
+   conservar exactamente la versión activa y su configuración de JWT, no tocar
+   el webhook de mensajes. Confirmar funcionando desde el POS.
+4. Si hay una regresión, revertir primero las políticas/RPC con el SQL de
+   rollback revisado, restaurar la versión anterior de la función administrativa
+   si se modificó y después revertir flags y despliegue de Vercel. No borrar
+   factores verificados ni perder movimientos. El catálogo público permanece sin MFA.
