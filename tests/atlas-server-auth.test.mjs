@@ -85,3 +85,20 @@ test("sin sesión no se llama Supabase", async () => {
   assert.equal(user, null);
   assert.equal(code, 401);
 });
+
+test("con MFA obligatorio, rechaza AAL1 y JWT inválido y permite AAL2 del mismo usuario", async () => {
+  const previous=process.env.POS_REQUIRE_ADMIN_MFA;
+  const token=(sub,aal)=>["test",Buffer.from(JSON.stringify({sub,aal})).toString("base64url"),"signature"].join(".");
+  const membership={user_id:"member-123",role:"admin",active:true};
+  process.env.POS_REQUIRE_ADMIN_MFA="true";
+  try {
+    for(const t of [token("member-123","aal1"),token("other-user","aal2"),"invalid"]) {
+      const result=await checkAccess(membership,t);assert.equal(result.result.statusCode,403);assert.equal(result.user,null);
+    }
+    const result=await checkAccess(membership,token("member-123","aal2"));
+    assert.equal(result.user.user.id,"member-123");
+  } finally {
+    if(previous===undefined)delete process.env.POS_REQUIRE_ADMIN_MFA;
+    else process.env.POS_REQUIRE_ADMIN_MFA=previous;
+  }
+});

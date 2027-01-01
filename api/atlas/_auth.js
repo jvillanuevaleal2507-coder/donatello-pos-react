@@ -63,6 +63,20 @@ export async function requirePosUser(req, res) {
       return null;
     }
 
+    if (process.env.POS_REQUIRE_ADMIN_MFA === "true") {
+      // Supabase Auth has verified this exact Bearer token above. Decode only
+      // after successful verification, and require the same subject.
+      let claims;
+      try {
+        const parts = token.split(".");
+        if (parts.length !== 3) throw new Error();
+        claims = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+      } catch { claims = null; }
+      if (claims?.sub !== user.id || claims?.aal !== "aal2") {
+        res.status(403).json({ error: "Verifica tu segundo factor para usar Atlas." });
+        return null;
+      }
+    }
     return { user, authorization };
   } catch (error) {
     console.error("Atlas auth error", error);

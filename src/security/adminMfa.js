@@ -1,0 +1,32 @@
+// The UI gate is for usability. It is not an authorization boundary; the
+// corresponding RLS, RPC and server checks must be activated at cutover.
+export async function evaluateAdminMfa(client, session) {
+  const userId = session?.user?.id;
+  const token = session?.access_token;
+  if (!userId || !token) return { state: "error" };
+  try {
+    const { data: identity, error: identityError } = await client.auth.getUser(token);
+    if (identityError || identity?.user?.id !== userId) return { state: "error" };
+    const { data: membership, error: memberError } = await client.from("pos_authorized_users")
+      .select("role,active").eq("user_id", userId).maybeSingle();
+    if (memberError) return { state: "error" };
+    // Do not grant new rights or change existing capture/operator permissions.
+    // Existing database permissions continue to constrain non-admin sessions.
+    if (membership?.active !== true || membership?.role !== "admin") return { state: "allowed" };
+    const { data: aal, error: aalError } = await client.auth.mfa.getAuthenticatorAssuranceLevel(token);
+    if (aalError || !aal) return { state: "error" };
+    if (aal.currentLevel === "aal2") return { state: "allowed" };
+    if (aal.currentLevel !== "aal1") return { state: "error" };
+    const { data: factors, error: factorsError } = await client.auth.mfa.listFactors();
+    if (factorsError || !Array.isArray(factors?.totp)) return { state: "error" };
+    const verified = factors.totp.filter(f => f.status === "verified" && f.id);
+    if (verified.length) return { state: "verify", factors: verified.map(f=>({ id:f.id, name:f.friendly_name || "Autenticador" })) };
+    // If a verified factor of another type already exists, don't offer
+    // enrollment from an AAL1 session as an alternate way around it.
+    if (aal.nextLevel === "aal2" || factors.all?.some(f=>f.status==="verified")) return { state: "recovery" };
+    if (aal.nextLevel !== "aal1") return { state: "error" };
+    return { state: "enroll" };
+  } catch { return { state: "error" }; }
+}
+
+export function validTotp(code) { return /^\d{6}$/.test(String(code)); }

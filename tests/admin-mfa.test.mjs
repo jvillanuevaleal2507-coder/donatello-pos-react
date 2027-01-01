@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { evaluateAdminMfa, validTotp } from "../src/security/adminMfa.js";
+const session={access_token:"synthetic",user:{id:"admin-id"}};
+function client({role="admin",active=true,memberError=null,currentLevel="aal1",nextLevel="aal1",factors=[],identity="admin-id",mfaError=null}={}){
+  return {auth:{getUser:async()=>({data:{user:{id:identity}},error:null}),
+    mfa:{getAuthenticatorAssuranceLevel:async()=>({data:{currentLevel,nextLevel},error:mfaError}),
+      listFactors:async()=>({data:{all:factors,totp:factors.filter(f=>f.factor_type==="totp"&&f.status==="verified")},error:null})}},
+    from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:role?{role,active}:null,error:memberError})})})})};
+}
+test("admin con AAL1 sin factor debe enrolar antes de ingresar",async()=>{
+  assert.deepEqual(await evaluateAdminMfa(client(),session),{state:"enroll"});
+});
+test("admin con factor verificado debe challenge; no puede volver a enrolar",async()=>{
+  const factors=[{id:"synthetic-factor",factor_type:"totp",status:"verified"}];
+  assert.deepEqual(await evaluateAdminMfa(client({nextLevel:"aal2",factors}),session),{state:"verify",factors:[{id:"synthetic-factor",name:"Autenticador"}]});
+});
+test("admin AAL2 ingresa; operador conserva permisos preexistentes",async()=>{
+  assert.deepEqual(await evaluateAdminMfa(client({currentLevel:"aal2"}),session),{state:"allowed"});
+  assert.deepEqual(await evaluateAdminMfa(client({role:"operador"}),session),{state:"allowed"});
+});
+test("identidad inválida, error de membresía o MFA cierran acceso",async()=>{
+  for(const custom of [{identity:"another-id"},{memberError:true},{mfaError:true},{currentLevel:null}]){
+    assert.equal((await evaluateAdminMfa(client(custom),session)).state,"error");
+  }
+  assert.equal((await evaluateAdminMfa(client(),null)).state,"error");
+});
+test("no convierte otro factor verificado en acceso alternativo",async()=>{
+  assert.equal((await evaluateAdminMfa(client({nextLevel:"aal2",factors:[{id:"other",factor_type:"phone",status:"verified"}]}),session)).state,"recovery");
+});
+test("sólo código de seis dígitos",()=>{assert.equal(validTotp("012345"),true);for(const bad of ["12345","abcdef","1234567","1 2 3 4 5 6"])assert.equal(validTotp(bad),false);});
+test("guard SQL explícito en ocho RPC, RLS restrictiva y sin tocar lectura pública ni membresía",()=>{
+  const sql=readFileSync(new URL("../supabase/staged/pos_admin_mfa_cutover.sql",import.meta.url),"utf8");
+  assert.match(sql,/Segundo factor POS requerido/);
+  assert.equal((sql.match(/\('public\.donatello_[^']+','[0-9a-f]{32}'\)/g)||[]).length,8);
+  assert.match(sql,/AS RESTRICTIVE FOR ALL TO authenticated/);
+  assert.match(sql,/auth\.mfa_factors/);
+  assert.doesNotMatch(sql,/CREATE POLICY[^;]+ON public\.pos_authorized_users/);
+  assert.doesNotMatch(sql,/CREATE POLICY[^;]+ TO anon/);
+});
+test("interfaz no carga información hasta decidir acceso, flag apagado por defecto",()=>{
+  const source=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
+  assert.match(source,/VITE_POS_REQUIRE_ADMIN_MFA === "true"/);
+  assert.match(source,/const session = mfaGate\.state === "allowed" \? rawSession : null/);
+  assert.match(source,/rawSession && mfaGate\.state !== "allowed"/);
+});

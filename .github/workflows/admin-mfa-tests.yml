@@ -1,0 +1,39 @@
+name: Donatello - MFA aislado
+on:
+  push:
+    branches: ['security/donatello-block-1']
+  pull_request:
+    paths: ['src/security/**','src/App.jsx','api/atlas/_auth.js','supabase/staged/pos_admin_mfa*.sql','tests/admin-mfa.test.mjs','tests/sql/pos_admin_mfa_isolated.py','.github/workflows/admin-mfa-tests.yml']
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/*.test.mjs
+      - name: Build con MFA activo y claves públicas ficticias
+        env:
+          VITE_POS_REQUIRE_ADMIN_MFA: 'true'
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_ANON_KEY: synthetic-only
+        run: npm run build
+      - name: PostgreSQL descartable (nunca Supabase productivo)
+        env:
+          PGPASSWORD: synthetic-ci-only
+          DONATELLO_ISOLATED_POSTGRES: 'yes'
+        run: python3 tests/sql/pos_admin_mfa_isolated.py

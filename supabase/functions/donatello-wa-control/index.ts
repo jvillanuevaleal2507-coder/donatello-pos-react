@@ -63,7 +63,12 @@ async function adminAuthorization(req: Request): Promise<boolean> {
   if (error || !u?.user) return false;
   const { data: allowed, error: roleError } = await client.from("pos_authorized_users")
     .select("role,active").eq("user_id", u.user.id).single();
-  return !roleError && allowed?.role === "admin" && allowed?.active === true;
+  if (roleError || allowed?.role !== "admin" || allowed?.active !== true) return false;
+  if (Deno.env.get("POS_REQUIRE_ADMIN_MFA") === "true") {
+    const { data: assurance, error: mfaError } = await client.auth.mfa.getAuthenticatorAssuranceLevel(token);
+    if (mfaError || assurance?.currentLevel !== "aal2") return false;
+  }
+  return true;
 }
 function cleanPhone(v: any) {
   return String(v || "").replace(/\D/g, "");

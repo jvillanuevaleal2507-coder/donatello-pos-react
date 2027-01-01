@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
+import { evaluateAdminMfa } from "./security/adminMfa.js";
+import AdminMfaGate from "./security/AdminMfaGate.jsx";
 import { buildAtomicCheckoutParams, submitAtomicCheckout, checkAtomicCheckoutStatus, cancelAtomicCheckout, newCheckoutOperationId, readPendingCheckoutId, storePendingCheckoutId, clearPendingCheckoutId, assertPendingCheckoutOwner } from "./lib/atomicCheckout.js";
 import { newLayawayPaymentId, readPendingLayawayPayment, storePendingLayawayPayment, clearPendingLayawayPayment, buildLayawayPaymentParams, submitLayawayPayment, checkLayawayPayment, cancelLayawayPayment } from "./lib/atomicLayawayPayments.js";
 import { reservePosOperation, recoverPosOperation, acknowledgePosOperation } from "./lib/serverPendingOperations.js";
@@ -23,6 +25,7 @@ const CommercialIntelligencePage = React.lazy(() => import("./pages/CommercialIn
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
+const REQUIRE_ADMIN_MFA = import.meta.env.VITE_POS_REQUIRE_ADMIN_MFA === "true";
 
 // This is only a UI visibility check; Supabase Auth and existing RLS policies
 // still enforce identity and privileges. Do not publish the capture email address.
@@ -222,7 +225,23 @@ function VentasDonatelloPOSApp() {
   const [layaways, setLayaways] = useState([]);
   const [loadingSales, setLoadingSales] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
-  const [session, setSession] = useState(null);
+  const [rawSession, setSession] = useState(null);
+  const [mfaGateResult, setMfaGateResult] = useState(null);
+  const [mfaRetry, setMfaRetry] = useState(0);
+  const mfaToken = rawSession?.access_token;
+  const mfaGate = !REQUIRE_ADMIN_MFA || !rawSession ? {state:"allowed"} :
+    mfaGateResult?.token === mfaToken && mfaGateResult?.retry === mfaRetry
+      ? mfaGateResult.gate : {state:"checking"};
+  // No protected data loading or operational UI before the MFA decision.
+  const session = mfaGate.state === "allowed" ? rawSession : null;
+  useEffect(() => {
+    if (!REQUIRE_ADMIN_MFA || !mfaToken || !rawSession?.user?.id) return;
+    let active = true;
+    void evaluateAdminMfa(supabase,rawSession).then(gate => {
+      if (active) setMfaGateResult({token:mfaToken,retry:mfaRetry,gate});
+    });
+    return () => {active=false;};
+  },[mfaToken,rawSession?.user?.id,mfaRetry]);
   const authOwnerRef = useRef(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [draftReadyOwner, setDraftReadyOwner] = useState(null);
@@ -357,6 +376,7 @@ function VentasDonatelloPOSApp() {
         authOwnerRef.current !== nextUserId);
       const signedOut = event === "SIGNED_OUT";
       if (signedOut || switchedAccount) {
+        setMfaGateResult(null);
         // Protect drafts by account. SDK-initiated sign-outs can occur during
         // connectivity loss; only explicit signOut() deletes the saved draft.
         setDraftReadyOwner(null);
@@ -1082,6 +1102,21 @@ function VentasDonatelloPOSApp() {
         <main className="shell">
           <Card>
             <h2>Cargando sesión...</h2>
+          </Card>
+        </main>
+      </div>
+    );
+  }
+
+  if (rawSession && mfaGate.state !== "allowed") {
+    return (
+      <div className="app">
+        <style>{styles}</style>
+        <main className="shell" style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}>
+          <Card style={{width:"100%",maxWidth:520,padding:24}}>
+            <AdminMfaGate key={rawSession.user.id + ":" + mfaGate.state}
+              client={supabase} gate={mfaGate}
+              onRetry={()=>setMfaRetry(value=>value+1)} onSignOut={signOut}/>
           </Card>
         </main>
       </div>
