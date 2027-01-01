@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions } from "../src/security/adminMfa.js";
+import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions, normalizeTotpCode } from "../src/security/adminMfa.js";
 const session={access_token:"synthetic",user:{id:"admin-id"}};
 function client({role="admin",active=true,memberError=null,currentLevel="aal1",nextLevel="aal1",factors=[],identity="admin-id",mfaError=null}={}){
   return {auth:{getUser:async()=>({data:{user:{id:identity}},error:null}),
@@ -78,4 +78,17 @@ test("pantalla de verificación pide sólo el código si existe un autenticador,
   assert.match(source,/useState\(gate\.factors\?\.\[0\]\?\.id \|\| ""\)/);
   assert.match(source,/gate\.factors\.length > 1 && <label>Autenticador/);
   assert.match(source,/challengeAndVerify\(\{factorId:factor,code\}\)/);
+});
+
+test("seis casillas conservan ceros iniciales y permiten pegar un código separado",()=>{
+  assert.equal(normalizeTotpCode("012 345"),"012345");
+  assert.equal(normalizeTotpCode("01-23-45"),"012345");
+  assert.equal(normalizeTotpCode("01234567"),"012345");
+  assert.equal(normalizeTotpCode("abc"),"");
+  const component=readFileSync(new URL("../src/security/TotpCodeInput.jsx",import.meta.url),"utf8");
+  assert.match(component,/Array\.from\(\{length:6\}/);
+  assert.equal((component.match(/<input /g)||[]).length,1);
+  assert.match(component,/autoComplete="one-time-code"/);
+  assert.match(component,/inputMode="numeric"/);
+  assert.match(component,/onPaste=\{paste\}/);
 });

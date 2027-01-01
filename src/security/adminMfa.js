@@ -61,3 +61,8 @@ export function newTotpEnrollmentOptions() {
   const suffix = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2,10)}`;
   return {factorType:"totp",issuer:"Ventas Donatello",friendlyName:`Donatello POS ${suffix}`};
 }
+
+// One numeric field drives all six visual cells, including paste/autofill.
+export function normalizeTotpCode(value) {
+  return String(value ?? "").replace(/[^0-9]/g, "").slice(0, 6);
+}

@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import QRCode from "qrcode";
+import TotpCodeInput from "./TotpCodeInput.jsx";
 import { validTotp, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions } from "./adminMfa.js";
 
 const actionStyle={border:"none",borderRadius:10,background:"#174d36",color:"#fff",padding:"14px 18px",fontWeight:800,minHeight:48};
@@ -93,8 +94,7 @@ export default function AdminMfaGate({client, gate, onRetry, onSignOut}) {
         {gate.factors.length > 1 && <label>Autenticador <select value={factor} onChange={e=>setFactor(e.target.value)} disabled={busy}>
           {gate.factors.map((f,index)=><option key={f.id} value={f.id}>{/^Donatello POS /.test(f.name)?`Autenticador ${index+1}`:f.name}</option>)}</select></label>}</>}
       <label htmlFor="pos-mfa-code">Código de seis dígitos</label>
-      <input id="pos-mfa-code" type="text" inputMode="numeric" autoComplete="one-time-code"
-        maxLength={6} value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} disabled={busy}/>
+      <TotpCodeInput id="pos-mfa-code" value={code} onChange={setCode} disabled={busy}/>
       <button style={actionStyle} disabled={busy||!factor||!validTotp(code)} type="submit">{busy?"Verificando...":"Verificar e ingresar"}</button>
     </form>}
     {enrollment && <button style={secondaryStyle} disabled={busy} onClick={cancelEnrollment}>Cancelar configuración</button>}
