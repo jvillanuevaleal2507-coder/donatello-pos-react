@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa } from "../src/security/adminMfa.js";
+import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa, readTotpEnrollment, optionalTotpQr } from "../src/security/adminMfa.js";
 const session={access_token:"synthetic",user:{id:"admin-id"}};
 function client({role="admin",active=true,memberError=null,currentLevel="aal1",nextLevel="aal1",factors=[],identity="admin-id",mfaError=null}={}){
   return {auth:{getUser:async()=>({data:{user:{id:identity}},error:null}),
@@ -53,4 +53,14 @@ test("enrolamiento opt-in en el POS habitual sin imponerlo al cajero; flag oblig
   assert.equal(shouldCheckAdminMfa(false, "?other=1"),false);
   assert.equal(shouldCheckAdminMfa(true, "?activar-mfa=0"),true);
   assert.equal(shouldCheckAdminMfa(true, ""),true);
+});
+
+// Deliberately synthetic values, no real TOTP material.
+test("clave manual disponible aunque falte URI o falle el QR del navegador",async()=>{
+  const enrollment=readTotpEnrollment({id:"synthetic-factor",totp:{secret:"SYNTHETICKEY"}});
+  assert.deepEqual(enrollment,{id:"synthetic-factor",secret:"SYNTHETICKEY",uri:null});
+  assert.equal(await optionalTotpQr(enrollment.uri,()=>{throw Error("unavailable")}),null);
+  assert.equal(await optionalTotpQr("otpauth://totp/synthetic",()=>{throw Error("canvas blocked")}),null);
+  assert.match(await optionalTotpQr("otpauth://totp/synthetic",async()=>"<svg></svg>"),/^data:image\/svg\+xml/);
+  assert.throws(()=>readTotpEnrollment({id:"synthetic-factor",totp:{uri:"otpauth://totp/synthetic"}}));
 });

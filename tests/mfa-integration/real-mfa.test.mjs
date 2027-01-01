@@ -6,7 +6,7 @@ import {createHmac} from "node:crypto";
 import {setTimeout as delay} from "node:timers/promises";
 import {fileURLToPath} from "node:url";
 import {createClient} from "@supabase/supabase-js";
-import {evaluateAdminMfa} from "../../src/security/adminMfa.js";
+import {evaluateAdminMfa, readTotpEnrollment, optionalTotpQr} from "../../src/security/adminMfa.js";
 
 const cwd=fileURLToPath(new URL("./runner",import.meta.url));
 const status=execFileSync("supabase",["status","-o","env"],{cwd,encoding:"utf8"});
@@ -70,10 +70,17 @@ test("Supabase Auth real: TOTP enroll, reject invalid code, AAL2 RLS and next si
   assert.equal(state.state,"enroll");
   const before=await client.from("mfa_ci_protected").select("id");
   assert.ifError(before.error);assert.deepEqual(before.data,[]);
-  const enrollment=await client.auth.mfa.enroll({factorType:"totp"});
+  // Simulate a prior interrupted enrollment that created an unverified factor.
+  const abandoned=await client.auth.mfa.enroll({factorType:"totp"});
+  assert.ifError(abandoned.error);
+  assert.equal((await evaluateAdminMfa(client,initial.session)).state,"enroll");
+  const enrollment=await client.auth.mfa.enroll({factorType:"totp",issuer:"Ventas Donatello"});
   assert.ifError(enrollment.error);
   assert.ok(enrollment.data.id && enrollment.data.totp.secret && enrollment.data.totp.uri);
-  const secret=enrollment.data.totp.secret;
+  const manual=readTotpEnrollment(enrollment.data);
+  assert.notEqual(manual.id,abandoned.data.id);
+  assert.equal(await optionalTotpQr(manual.uri,()=>{throw Error("QR rendering unavailable")}),null);
+  const secret=manual.secret;
   if(Date.now()%30000>25000)await delay(30000-Date.now()%30000+500);
   const valid=currentTotp(secret);
   const bad=String((Number(valid)+1)%1000000).padStart(6,"0");

@@ -36,3 +36,20 @@ export function validTotp(code) { return /^\d{6}$/.test(String(code)); }
 export function shouldCheckAdminMfa(required, search = "") {
   return required === true || new URLSearchParams(search).get("activar-mfa") === "1";
 }
+
+// TOTP enrollment is usable even if the browser cannot render a QR. The
+// manual key is returned by Auth; it must never be persisted or logged.
+export function readTotpEnrollment(data) {
+  const secret = data?.totp?.secret;
+  if (!data?.id || typeof secret !== "string" || !secret.trim()) throw new Error("TOTP enrollment unavailable");
+  return {id:data.id,secret,uri:typeof data.totp.uri === "string" ? data.totp.uri : null};
+}
+
+export async function optionalTotpQr(uri, renderSvg) {
+  if (!uri || !uri.startsWith("otpauth://totp/")) return null;
+  try {
+    const svg = await renderSvg(uri);
+    return typeof svg === "string" && svg.startsWith("<svg")
+      ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg) : null;
+  } catch { return null; }
+}
