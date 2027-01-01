@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { evaluateAdminMfa } from "./security/adminMfa.js";
+import { evaluateAdminMfa, shouldCheckAdminMfa } from "./security/adminMfa.js";
 import AdminMfaGate from "./security/AdminMfaGate.jsx";
 import { buildAtomicCheckoutParams, submitAtomicCheckout, checkAtomicCheckoutStatus, cancelAtomicCheckout, newCheckoutOperationId, readPendingCheckoutId, storePendingCheckoutId, clearPendingCheckoutId, assertPendingCheckoutOwner } from "./lib/atomicCheckout.js";
 import { newLayawayPaymentId, readPendingLayawayPayment, storePendingLayawayPayment, clearPendingLayawayPayment, buildLayawayPaymentParams, submitLayawayPayment, checkLayawayPayment, cancelLayawayPayment } from "./lib/atomicLayawayPayments.js";
@@ -25,7 +25,10 @@ const CommercialIntelligencePage = React.lazy(() => import("./pages/CommercialIn
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
-const REQUIRE_ADMIN_MFA = import.meta.env.VITE_POS_REQUIRE_ADMIN_MFA === "true";
+const REQUIRE_ADMIN_MFA = shouldCheckAdminMfa(
+  import.meta.env.VITE_POS_REQUIRE_ADMIN_MFA === "true",
+  window.location.search
+);
 
 // This is only a UI visibility check; Supabase Auth and existing RLS policies
 // still enforce identity and privileges. Do not publish the capture email address.

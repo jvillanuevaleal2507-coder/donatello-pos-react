@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { evaluateAdminMfa, validTotp } from "../src/security/adminMfa.js";
+import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa } from "../src/security/adminMfa.js";
 const session={access_token:"synthetic",user:{id:"admin-id"}};
 function client({role="admin",active=true,memberError=null,currentLevel="aal1",nextLevel="aal1",factors=[],identity="admin-id",mfaError=null}={}){
   return {auth:{getUser:async()=>({data:{user:{id:identity}},error:null}),
@@ -44,4 +44,13 @@ test("interfaz no carga información hasta decidir acceso, flag apagado por defe
   assert.match(source,/VITE_POS_REQUIRE_ADMIN_MFA === "true"/);
   assert.match(source,/const session = mfaGate\.state === "allowed" \? rawSession : null/);
   assert.match(source,/rawSession && mfaGate\.state !== "allowed"/);
+});
+
+test("enrolamiento opt-in en el POS habitual sin imponerlo al cajero; flag obligatorio no se puede omitir",()=>{
+  assert.equal(shouldCheckAdminMfa(false, ""),false);
+  assert.equal(shouldCheckAdminMfa(false, "?activar-mfa=1"),true);
+  assert.equal(shouldCheckAdminMfa(false, "?activar-mfa=0"),false);
+  assert.equal(shouldCheckAdminMfa(false, "?other=1"),false);
+  assert.equal(shouldCheckAdminMfa(true, "?activar-mfa=0"),true);
+  assert.equal(shouldCheckAdminMfa(true, ""),true);
 });

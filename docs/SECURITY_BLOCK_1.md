@@ -55,3 +55,13 @@ configuración en dashboard son un siguiente paso; no fueron cambiados aquí.
   luego la existencia del factor en Auth con una consulta agregada de sólo
   lectura. No exigir AAL2 en producción hasta aprobar ese acceso, recuperación,
   estado de caja y la ventana de corte.
+
+## Registro voluntario desde el dominio habitual
+
+La ruta `/?activar-mfa=1` habilita la misma UI de enrolamiento/verificación
+para un administrador autenticado, incluso con el flag obligatorio apagado.
+No concede permisos ni deshabilita un flag obligatorio. Sin el parámetro,
+la operación habitual no cambia. Tras salir de la sesión, volver a abrir la
+misma URL para comprobar el challenge con el código siguiente. No registrar
+ventas o apartados durante el proceso. La obligatoriedad en backend continúa
+pendiente de verificar el acceso y la recuperación del propietario.

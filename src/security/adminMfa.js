@@ -30,3 +30,9 @@ export async function evaluateAdminMfa(client, session) {
 }
 
 export function validTotp(code) { return /^\d{6}$/.test(String(code)); }
+
+// Enrollment is opt-in until the operator has verified access. The mandatory
+// deployment flag always wins; a URL parameter can never disable it.
+export function shouldCheckAdminMfa(required, search = "") {
+  return required === true || new URLSearchParams(search).get("activar-mfa") === "1";
+}
