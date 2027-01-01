@@ -37,3 +37,25 @@ jobs:
           PGPASSWORD: synthetic-ci-only
           DONATELLO_ISOLATED_POSTGRES: 'yes'
         run: python3 tests/sql/pos_admin_mfa_isolated.py
+  real_auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.0.0
+      - name: Start isolated Supabase Auth and PostgREST
+        working-directory: tests/mfa-integration/runner
+        run: supabase start -x studio,storage-api,realtime,edge-runtime,logflare,imgproxy,mailpit,postgres-meta,supavisor,vector
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Real local GoTrue TOTP and AAL2 claims
+        run: node --test tests/mfa-integration/real-mfa.test.mjs
+      - name: Stop disposable Supabase
+        if: always()
+        working-directory: tests/mfa-integration/runner
+        run: supabase stop --no-backup || true
