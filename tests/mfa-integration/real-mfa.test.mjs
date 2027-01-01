@@ -6,7 +6,7 @@ import {createHmac} from "node:crypto";
 import {setTimeout as delay} from "node:timers/promises";
 import {fileURLToPath} from "node:url";
 import {createClient} from "@supabase/supabase-js";
-import {evaluateAdminMfa, readTotpEnrollment, optionalTotpQr} from "../../src/security/adminMfa.js";
+import {evaluateAdminMfa, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions} from "../../src/security/adminMfa.js";
 
 const cwd=fileURLToPath(new URL("./runner",import.meta.url));
 const status=execFileSync("supabase",["status","-o","env"],{cwd,encoding:"utf8"});
@@ -74,7 +74,7 @@ test("Supabase Auth real: TOTP enroll, reject invalid code, AAL2 RLS and next si
   const abandoned=await client.auth.mfa.enroll({factorType:"totp"});
   assert.ifError(abandoned.error);
   assert.equal((await evaluateAdminMfa(client,initial.session)).state,"enroll");
-  const enrollment=await client.auth.mfa.enroll({factorType:"totp",issuer:"Ventas Donatello"});
+  const enrollment=await client.auth.mfa.enroll(newTotpEnrollmentOptions());
   assert.ifError(enrollment.error);
   assert.ok(enrollment.data.id && enrollment.data.totp.secret && enrollment.data.totp.uri);
   const manual=readTotpEnrollment(enrollment.data);

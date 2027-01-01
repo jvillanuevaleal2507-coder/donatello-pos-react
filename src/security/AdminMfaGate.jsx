@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import QRCode from "qrcode";
-import { validTotp, readTotpEnrollment, optionalTotpQr } from "./adminMfa.js";
+import { validTotp, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions } from "./adminMfa.js";
 
 const actionStyle={border:"none",borderRadius:10,background:"#174d36",color:"#fff",padding:"14px 18px",fontWeight:800,minHeight:48};
 const secondaryStyle={...actionStyle,background:"#f5f3ee",color:"#294135",border:"1px solid #b7c5ba"};
@@ -20,7 +20,7 @@ export default function AdminMfaGate({client, gate, onRetry, onSignOut}) {
     if (pending.current || enrollment || gate.state!=="enroll") return;
     pending.current=true;setBusy(true);setMessage("");
     try {
-      const {data,error}=await client.auth.mfa.enroll({factorType:"totp",issuer:"Ventas Donatello"});
+      const {data,error}=await client.auth.mfa.enroll(newTotpEnrollmentOptions());
       if(error) throw new Error();
       const prepared=readTotpEnrollment(data);
       // The manual key is available immediately, independent of optional QR.

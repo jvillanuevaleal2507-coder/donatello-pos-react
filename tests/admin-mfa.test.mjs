@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa, readTotpEnrollment, optionalTotpQr } from "../src/security/adminMfa.js";
+import { evaluateAdminMfa, validTotp, shouldCheckAdminMfa, readTotpEnrollment, optionalTotpQr, newTotpEnrollmentOptions } from "../src/security/adminMfa.js";
 const session={access_token:"synthetic",user:{id:"admin-id"}};
 function client({role="admin",active=true,memberError=null,currentLevel="aal1",nextLevel="aal1",factors=[],identity="admin-id",mfaError=null}={}){
   return {auth:{getUser:async()=>({data:{user:{id:identity}},error:null}),
@@ -63,4 +63,12 @@ test("clave manual disponible aunque falte URI o falle el QR del navegador",asyn
   assert.equal(await optionalTotpQr("otpauth://totp/synthetic",()=>{throw Error("canvas blocked")}),null);
   assert.match(await optionalTotpQr("otpauth://totp/synthetic",async()=>"<svg></svg>"),/^data:image\/svg\+xml/);
   assert.throws(()=>readTotpEnrollment({id:"synthetic-factor",totp:{uri:"otpauth://totp/synthetic"}}));
+});
+
+test("reintentar enrolamiento genera un nombre distinto sin borrar factores previos",()=>{
+  const first=newTotpEnrollmentOptions(),second=newTotpEnrollmentOptions();
+  assert.equal(first.factorType,"totp");
+  assert.equal(first.issuer,"Ventas Donatello");
+  assert.match(first.friendlyName,/^Donatello POS /);
+  assert.notEqual(first.friendlyName,second.friendlyName);
 });

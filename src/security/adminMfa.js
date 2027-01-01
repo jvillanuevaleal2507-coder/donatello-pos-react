@@ -53,3 +53,11 @@ export async function optionalTotpQr(uri, renderSvg) {
       ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg) : null;
   } catch { return null; }
 }
+
+// An interrupted registration can reserve even an empty friendly name.
+// Use a distinct display name on every new attempt; never remove a factor
+// automatically (another device may be using it).
+export function newTotpEnrollmentOptions() {
+  const suffix = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2,10)}`;
+  return {factorType:"totp",issuer:"Ventas Donatello",friendlyName:`Donatello POS ${suffix}`};
+}
