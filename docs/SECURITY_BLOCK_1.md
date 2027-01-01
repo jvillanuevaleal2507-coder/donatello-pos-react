@@ -39,3 +39,19 @@ de servidor y scripts SQL en staged/ que no se ejecutan como migraciones.
 
 CAPTCHA, passkeys, cambio de claves, acceso de propietarios de la plataforma y
 configuración en dashboard son un siguiente paso; no fueron cambiados aquí.
+
+## Previsualización privada para registrar el factor real
+
+- Configurar `VITE_POS_REQUIRE_ADMIN_MFA=true` exclusivamente en Preview de
+  `security/donatello-block-1`; no habilitar el flag de producción ni el SQL.
+- La vista previa usa la cuenta Auth real: confirmar identidad y no tener ventas
+  o apartados en curso, pues verificar el primer factor revoca las otras
+  sesiones de esa cuenta. No registrar movimientos desde la vista previa.
+- El propietario registra el TOTP directamente en su autenticador, sin enviar
+  el QR, la clave ni el código por chat. Usar un método seguro de respaldo del
+  autenticador y comprobar que conserva su acceso.
+- Salir y volver a entrar a la vista previa, verificando el segundo factor con
+  un código nuevo. Confirmar la operación al responsable técnico; verificar
+  luego la existencia del factor en Auth con una consulta agregada de sólo
+  lectura. No exigir AAL2 en producción hasta aprobar ese acceso, recuperación,
+  estado de caja y la ventana de corte.
