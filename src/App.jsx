@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { evaluateAdminMfa, shouldCheckAdminMfa } from "./security/adminMfa.js";
 import AdminMfaGate from "./security/AdminMfaGate.jsx";
+import { createPosIdleMonitor, posSessionId } from "./security/posIdleSession.js";
 import { buildAtomicCheckoutParams, submitAtomicCheckout, checkAtomicCheckoutStatus, cancelAtomicCheckout, newCheckoutOperationId, readPendingCheckoutId, storePendingCheckoutId, clearPendingCheckoutId, assertPendingCheckoutOwner } from "./lib/atomicCheckout.js";
 import { newLayawayPaymentId, readPendingLayawayPayment, storePendingLayawayPayment, clearPendingLayawayPayment, buildLayawayPaymentParams, submitLayawayPayment, checkLayawayPayment, cancelLayawayPayment } from "./lib/atomicLayawayPayments.js";
 import { reservePosOperation, recoverPosOperation, acknowledgePosOperation } from "./lib/serverPendingOperations.js";
@@ -232,11 +233,17 @@ function VentasDonatelloPOSApp() {
   const [mfaGateResult, setMfaGateResult] = useState(null);
   const [mfaRetry, setMfaRetry] = useState(0);
   const mfaToken = rawSession?.access_token;
+  const idleSessionKey = posSessionId(mfaToken);
+  const idleSessionRef = useRef(null);
+  const idleClosingRef = useRef(null);
+  const [lockedIdleSession, setLockedIdleSession] = useState(null);
+  const [idleMessage, setIdleMessage] = useState("");
+  const idleLocked = Boolean(idleSessionKey && lockedIdleSession === idleSessionKey);
   const mfaGate = !REQUIRE_ADMIN_MFA || !rawSession ? {state:"allowed"} :
     mfaGateResult?.token === mfaToken && mfaGateResult?.retry === mfaRetry
       ? mfaGateResult.gate : {state:"checking"};
   // No protected data loading or operational UI before the MFA decision.
-  const session = mfaGate.state === "allowed" ? rawSession : null;
+  const session = mfaGate.state === "allowed" && !idleLocked ? rawSession : null;
   useEffect(() => {
     if (!REQUIRE_ADMIN_MFA || !mfaToken || !rawSession?.user?.id) return;
     let active = true;
@@ -526,35 +533,67 @@ function VentasDonatelloPOSApp() {
     }
   }
 
-  useEffect(() => {
-    if (!session) return;
-
-    let timeoutId;
-
-    function resetTimer() {
-      window.clearTimeout(timeoutId);
-
-      timeoutId = window.setTimeout(() => {
-        signOut();
-      }, 30 * 60 * 1000);
+  // Idle policy is keyed by the real Auth session, never by the rotating JWT.
+  // A local sign-out revokes only this device's session. No draft or pending
+  // collection UUID is deleted, and the financial recovery gate still runs
+  // when the cashier signs in again.
+  async function closeIdleSession(key) {
+    if (!key || idleSessionRef.current !== key || idleClosingRef.current === key) return;
+    idleClosingRef.current=key;
+    setLockedIdleSession(key);
+    setIdleMessage("Sesión bloqueada por inactividad. Ingresa de nuevo para continuar.");
+    try {
+      const {error}=await supabase.auth.signOut({scope:"local"});
+      if (error) throw error;
+      if (idleSessionRef.current===key) setSession(null);
+    } catch {
+      // Stay locked even if offline. Retry when connectivity returns; never
+      // show protected data with the expired browser session.
+      if (idleSessionRef.current===key) setIdleMessage("Sesión bloqueada. Conéctate a internet para cerrar el acceso de forma segura.");
+    } finally {
+      if (idleClosingRef.current===key) idleClosingRef.current=null;
     }
+  }
 
-    const events = ["click", "keydown", "touchstart", "mousemove"];
-
-    events.forEach((event) => {
-      window.addEventListener(event, resetTimer);
-    });
-
-    resetTimer();
-
-    return () => {
+  useEffect(() => {
+    idleSessionRef.current=idleSessionKey;
+    if (!idleSessionKey) return;
+    let timeoutId;
+    let storage;
+    try { storage=window.localStorage; } catch { storage=null; }
+    const monitor=createPosIdleMonitor({sessionId:idleSessionKey,storage,
+      onExpire:()=>{ void closeIdleSession(idleSessionKey); }});
+    function schedule(remaining) {
       window.clearTimeout(timeoutId);
-
-      events.forEach((event) => {
-        window.removeEventListener(event, resetTimer);
-      });
+      if (remaining>0) timeoutId=window.setTimeout(recheck,remaining);
+    }
+    function recheck() { schedule(monitor.check()); }
+    function onActivity(event) {
+      if (!event.isTrusted) return;
+      schedule(monitor.activity());
+    }
+    function onStorage(event) { if (event.key===monitor.key) recheck(); }
+    function reconnect() {
+      if (!monitor.check()) void closeIdleSession(idleSessionKey);
+    }
+    const events=["pointerdown","keydown","touchstart","mousemove","wheel"];
+    events.forEach(event=>window.addEventListener(event,onActivity,{passive:true}));
+    window.addEventListener("focus",recheck);
+    window.addEventListener("pageshow",recheck);
+    window.addEventListener("online",reconnect);
+    window.addEventListener("storage",onStorage);
+    document.addEventListener("visibilitychange",recheck);
+    recheck();
+    return ()=>{
+      window.clearTimeout(timeoutId);
+      events.forEach(event=>window.removeEventListener(event,onActivity));
+      window.removeEventListener("focus",recheck);
+      window.removeEventListener("pageshow",recheck);
+      window.removeEventListener("online",reconnect);
+      window.removeEventListener("storage",onStorage);
+      document.removeEventListener("visibilitychange",recheck);
     };
-  }, [session]);
+  }, [idleSessionKey]);
 
   // The same authenticated POS session controls visibility. Supabase RLS independently
   // blocks non-admin access to the underlying catalog analytics.
@@ -1111,6 +1150,21 @@ function VentasDonatelloPOSApp() {
     );
   }
 
+  if (idleLocked && rawSession) {
+    return (
+      <div className="app">
+        <style>{styles}</style>
+        <main className="shell" style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}>
+          <Card style={{width:"100%",maxWidth:460,padding:28}}>
+            <h2>Sesión bloqueada</h2>
+            <p role="status">{idleMessage}</p>
+            <Button onClick={()=>void closeIdleSession(idleSessionKey)}>Cerrar sesión de forma segura</Button>
+          </Card>
+        </main>
+      </div>
+    );
+  }
+
   if (rawSession && mfaGate.state !== "allowed") {
     return (
       <div className="app">
@@ -1194,6 +1248,7 @@ function VentasDonatelloPOSApp() {
                 </p>
               </div>
 
+              {idleMessage && <p role="status" style={{color:"#6d604d",fontWeight:700}}>{idleMessage}</p>}
               <input
                 type="email"
                 placeholder="Correo"

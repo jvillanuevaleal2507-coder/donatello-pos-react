@@ -42,7 +42,7 @@ test("guard SQL explícito en ocho RPC, RLS restrictiva y sin tocar lectura púb
 test("interfaz no carga información hasta decidir acceso, flag apagado por defecto",()=>{
   const source=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
   assert.match(source,/VITE_POS_REQUIRE_ADMIN_MFA === "true"/);
-  assert.match(source,/const session = mfaGate\.state === "allowed" \? rawSession : null/);
+  assert.match(source,/const session = mfaGate\.state === "allowed" && !idleLocked \? rawSession : null/);
   assert.match(source,/rawSession && mfaGate\.state !== "allowed"/);
 });
 
