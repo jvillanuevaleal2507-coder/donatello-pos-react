@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { evaluateAdminMfa, shouldCheckAdminMfa } from "./security/adminMfa.js";
 import AdminMfaGate from "./security/AdminMfaGate.jsx";
+import SecuritySignals from "./security/SecuritySignals.jsx";
 import { createPosIdleMonitor, posSessionId } from "./security/posIdleSession.js";
 import { buildAtomicCheckoutParams, submitAtomicCheckout, checkAtomicCheckoutStatus, cancelAtomicCheckout, newCheckoutOperationId, readPendingCheckoutId, storePendingCheckoutId, clearPendingCheckoutId, assertPendingCheckoutOwner } from "./lib/atomicCheckout.js";
 import { newLayawayPaymentId, readPendingLayawayPayment, storePendingLayawayPayment, clearPendingLayawayPayment, buildLayawayPaymentParams, submitLayawayPayment, checkLayawayPayment, cancelLayawayPayment } from "./lib/atomicLayawayPayments.js";
@@ -1347,6 +1348,7 @@ function VentasDonatelloPOSApp() {
           </aside>
 
           <section className="workspace-content">
+      {session?.user?.id && insightsPermission === true && <SecuritySignals key={session.user.id} client={supabase} />}
       {loadingProducts && (
         <Card>
           <p className="muted">Cargando inventario desde Supabase...</p>
