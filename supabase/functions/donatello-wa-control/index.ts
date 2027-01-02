@@ -55,20 +55,25 @@ async function adminAuthorization(req: Request): Promise<boolean> {
   if (!auth.startsWith("Bearer ") || !anonKey) return false;
   const token = auth.slice(7);
   if (token.length < 30 || token.length > 6000) return false;
-  const client = createClient(url, anonKey, {
-    global: { headers: { Authorization: auth } },
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { data: u, error } = await client.auth.getUser(token);
-  if (error || !u?.user) return false;
-  const { data: allowed, error: roleError } = await client.from("pos_authorized_users")
-    .select("role,active").eq("user_id", u.user.id).single();
-  if (roleError || allowed?.role !== "admin" || allowed?.active !== true) return false;
-  if (Deno.env.get("POS_REQUIRE_ADMIN_MFA") === "true") {
+  try {
+    const client = createClient(url, anonKey, {
+      global: { headers: { Authorization: auth } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    // Verify the exact bearer token with Supabase Auth; never trust a decoded
+    // JWT, browser flag, or user-editable metadata as authorization.
+    const { data: u, error } = await client.auth.getUser(token);
+    if (error || !u?.user) return false;
+    const { data: allowed, error: roleError } = await client.from("pos_authorized_users")
+      .select("role,active").eq("user_id", u.user.id).single();
+    if (roleError || allowed?.role !== "admin" || allowed?.active !== true) return false;
+    // AAL2 is mandatory in production, independent of Edge secret flags.
     const { data: assurance, error: mfaError } = await client.auth.mfa.getAuthenticatorAssuranceLevel(token);
-    if (mfaError || assurance?.currentLevel !== "aal2") return false;
+    return !mfaError && assurance?.currentLevel === "aal2";
+  } catch {
+    // Auth/role lookup failures must fail closed, before any privileged call.
+    return false;
   }
-  return true;
 }
 function cleanPhone(v: any) {
   return String(v || "").replace(/\D/g, "");
@@ -81,6 +86,8 @@ function detailsWithFlags(data: any) {
     app_secret_ready: Boolean(Deno.env.get("META_DONATELLO_APP_SECRET")),
     verify_token_ready: Boolean(Deno.env.get("DONATELLO_WA_VERIFY_TOKEN")),
     autosend_permitted: Deno.env.get("DONATELLO_WA_AUTOSEND_ENABLED") === "true",
+    release_mode: Deno.env.get("DONATELLO_WA_RELEASE_MODE") || "off",
+    pilot_ready: /^(?:52|521)\d{10}$/.test(cleanPhone(Deno.env.get("DONATELLO_WA_PILOT_PHONE"))),
   };
 }
 Deno.serve(async (req: Request) => {
@@ -143,6 +150,10 @@ Deno.serve(async (req: Request) => {
       if (typeof args.enabled !== "boolean") return json({ error: "estado_invalido" }, 400, origin);
       if (args.enabled && Deno.env.get("DONATELLO_WA_AUTOSEND_ENABLED") !== "true") {
         return json({ error: "La autorización final de envíos sigue apagada en Supabase." }, 409, origin);
+      }
+      const mode = Deno.env.get("DONATELLO_WA_RELEASE_MODE") || "off";
+      if (args.enabled && mode !== "live" && !(mode === "pilot" && /^(?:52|521)\d{10}$/.test(cleanPhone(Deno.env.get("DONATELLO_WA_PILOT_PHONE"))))) {
+        return json({ error: "Configura el modo piloto y el número de prueba antes de habilitar envíos." }, 409, origin);
       }
       const { data, error } = await service.rpc("donatello_wa_set_bot_enabled", { p_enabled: args.enabled });
       if (error || data !== true) return json({ error: "No se pudo cambiar el estado; verifica la conexión de Meta." }, 409, origin);
