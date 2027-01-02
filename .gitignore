@@ -8,3 +8,19 @@ laboratorio/.atlas-mobile-lab.log
 laboratorio/runner/supabase/.temp/
 laboratorio/runner/supabase/.branches/
 laboratorio/.atlas-open.html
+
+# Local secrets and recovery material must never be committed.
+.env.*
+!.env.example
+!.env.template
+!.env.sample
+backups/
+backup/
+*.dump
+*.backup
+*.sql.gz
+*.age
+*.pem
+*.key
+*.p12
+*.pfx

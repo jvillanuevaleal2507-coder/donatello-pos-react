@@ -1,24 +1,39 @@
 name: Backup Source Snapshot
-
 on:
   push:
     paths:
       - '.github/workflows/backup-source.yml'
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   snapshot:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Create source archive
-        run: zip -rq DONATELLO_POS_SOURCE_2026-09-10.zip . -x '.git/*' 'node_modules/*' 'dist/*'
-      - name: Upload source archive
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check tracked source before archive (never archive production data)
+        run: node scripts/check-credentials.mjs
+      - name: Create and verify git-tracked source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="DONATELLO_POS_SOURCE_$(date -u +%Y%m%d)_${GITHUB_SHA:0:12}.zip"
+          git archive --format=zip --output="$file" HEAD
+          unzip -tq "$file"
+          sha256sum "$file" > "$file.sha256"
+          sha256sum -c "$file.sha256"
+      - name: Upload source archive and checksum
         uses: actions/upload-artifact@v4
         with:
-          name: DONATELLO_POS_SOURCE_2026-09-10
-          path: DONATELLO_POS_SOURCE_2026-09-10.zip
+          name: DONATELLO_POS_SOURCE_${{ github.sha }}
+          path: |
+            DONATELLO_POS_SOURCE_*.zip
+            DONATELLO_POS_SOURCE_*.zip.sha256
           retention-days: 30
+          if-no-files-found: error

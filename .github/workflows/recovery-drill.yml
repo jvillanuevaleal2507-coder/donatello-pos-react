@@ -1,0 +1,63 @@
+name: Donatello - simulacro de respaldo PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'docs/SECURITY_CONTINUITY.md'
+      - '.github/workflows/recovery-drill.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic_restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Round-trip synthetic database, constraints and security metadata
+        shell: bash
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE DATABASE fixture;
+          CREATE DATABASE recovered;
+          CREATE ROLE fixture_reader NOLOGIN;
+          \connect fixture
+          CREATE TABLE products(id int PRIMARY KEY, stock int NOT NULL CHECK(stock>=0));
+          CREATE TABLE sales(id int PRIMARY KEY, product_id int REFERENCES products(id), total numeric NOT NULL);
+          CREATE TABLE layaways(id int PRIMARY KEY, product_id int REFERENCES products(id), deposit numeric NOT NULL);
+          INSERT INTO products VALUES (1,4),(2,1);
+          INSERT INTO sales VALUES (1,1,123.45);
+          INSERT INTO layaways VALUES (1,2,25.00);
+          ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+          REVOKE ALL ON products FROM PUBLIC;
+          GRANT SELECT ON products TO fixture_reader;
+          CREATE POLICY fixture_reader_policy ON products FOR SELECT TO fixture_reader USING(id=1);
+          SQL
+          docker exec "$CONTAINER" pg_dump -U postgres -Fc -f /tmp/fixture.dump fixture
+          docker exec "$CONTAINER" pg_restore -U postgres --exit-on-error -d recovered /tmp/fixture.dump
+          docker exec -i "$CONTAINER" psql -U postgres -d recovered -v ON_ERROR_STOP=1 <<'SQL'
+          DO $test$
+          BEGIN
+            IF (SELECT sum(stock) FROM products)<>5 OR (SELECT count(*) FROM products)<>2
+               OR (SELECT sum(total) FROM sales)<>123.45 OR (SELECT sum(deposit) FROM layaways)<>25.00
+               OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='products'::regclass)
+               OR (SELECT count(*) FROM pg_constraint WHERE conrelid='sales'::regclass AND contype='f')<>1
+               THEN RAISE EXCEPTION 'Synthetic restore mismatch'; END IF;
+          END;
+          $test$;
+          SET ROLE fixture_reader;
+          DO $test$ BEGIN
+            IF (SELECT count(*) FROM products)<>1 THEN RAISE EXCEPTION 'RLS restore mismatch'; END IF;
+          END; $test$;
+          RESET ROLE;
+          SELECT 'synthetic_restore_passed';
+          SQL
